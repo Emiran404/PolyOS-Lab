@@ -33,6 +33,7 @@ import {
   HardDrive
 } from 'lucide-react';
 import './App.css';
+import EnrollmentPanel from './EnrollmentPanel';
 // @ts-ignore
 import RFB from '@novnc/novnc';
 
@@ -3307,6 +3308,8 @@ function App() {
       {/* Main Content */}
       <main className={`main-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
         <div className="dashboard-container">
+          {/* Onaylı kayıt (enrollment) paneli — kurulum modu bandı + bekleyen cihazlar */}
+          <EnrollmentPanel />
           {/* Overheating Critical Alerts */}
           {overheatingClients.map(client => (
             <div key={client.id} className="overheat-alert-banner" style={{

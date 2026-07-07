@@ -4,19 +4,19 @@
 
 Bu sürüm, laboratuvar ortamındaki gerçek saldırı senaryolarına (öğrencinin sistemi manipüle etmesi, sahte sunucu kurması, kimliğe bürünmesi) karşı 8 kritik açığı kapatır ve ağ dayanıklılığını artırır.
 
-> ⚠️ **KIRICI DEĞİŞİKLİK — Tek seferlik kurulum gerekli!**
-> Koda gömülü sabit token (`polyos-secure-token`) tamamen kaldırıldı. Sunucu artık **ilk açılışta benzersiz bir token üretir**. Lab'in çalışmaya devam etmesi için bu token'ı istemcilere BİR KEZ dağıtmanız gerekir. Aksi halde istemciler (güvenlik gereği) sunucuya bağlanamaz.
+> ⚠️ **KIRICI DEĞİŞİKLİK — Koda gömülü sabit token kaldırıldı.**
+> Sunucu artık **ilk açılışta benzersiz token üretir**. İstemcilere token'ı elle dağıtmanıza gerek yok: **Onaylı Kayıt (enrollment)** akışıyla istemciler otomatik kaydolur, öğretmen panelden onaylar.
 
-## 🚀 Göç (Migration) Adımları
-1. Sunucuyu bir kez başlatın; ekrana basılan `TOKEN` değerini kopyalayın (ayrıca `~/.config/polyos-lab/server.json` içine 0600 izinle kaydedilir).
-2. Her istemcide `/etc/polyos/client.json` dosyasını root olarak, `chmod 600` ile oluşturun:
-   ```json
-   {"server_url":"","secret_token":"<SUNUCUNUN_ÜRETTİĞİ_TOKEN>","share_technology":"vnc"}
-   ```
-   (`server_url` boş bırakılırsa istemci sunucuyu HMAC-imzalı beacon ile otomatik keşfeder.)
-3. İstemci servisini yeniden başlatın. Bağlanamıyorsa istemci logunda `[GÜVENLİK UYARISI] Varsayılan token kullanılıyor` satırını arayın.
+## 🚀 Onaylı Kayıt (Enrollment) ile Kurulum
+İstemci hiçbir manuel ayar yapmadan kendine özel (**per-device**) token alır:
+1. Sunucuyu bir kez başlatın; ekrana basılan **ENROLL KEY**'i kopyalayın (`~/.config/polyos-lab/server.json`'a 0600 ile kaydedilir). Bu anahtar istemci `.deb`'ine gömülür veya `/etc/polyos/enroll.key` (0600) dosyasına yazılır. Alternatif: sunucuyu `-enroll-key <deger>` ile başlatın.
+2. İstemciler açıldığında lab geneli enrollKey ile sunucuya **onay bekleyen** olarak bağlanır ve dashboard'da "🔔 Onay Bekleyen Cihazlar" bölümünde görünür. Öğretmen **Onayla** der → istemci kendi token'ını alır ve `client.json`'a kaydeder.
+3. **Kurulum Modu:** İlk gün 40 makineyi tek tek onaylamamak için panelden **Kurulum Modunu Aç**ın — yeni cihazlar otomatik onaylanır. Mod açıkken dashboard'da kalıcı turuncu bir bilgi bandı görünür; kurulum bitince kapatın.
+4. **Kaydı Sil (Revoke):** Panelden bir cihazın kaydını silerseniz token'ı geçersizleşir; cihaz yeniden onay ister.
 
-Alternatif: Sunucuyu ve istemcileri kendi belirlediğiniz token ile de yönetebilirsiniz — sunucuyu `-token <deger>` ile başlatıp aynı değeri `client.json`'a yazın.
+**Güvenlik:** Kayıt kanalı (`/ws/enroll`) enrollKey ile **karşılıklı** doğrulanır (sahte sunucu koruması) ve **asla komut çalıştırmaz** — komut yetkisi yalnızca onaylı per-device token'dadır. enrollKey düşük değerlidir (tek başına, onaysız işe yaramaz) ama public artefaktta paylaşılmamalıdır.
+
+Alternatif (kayıt olmadan): İstemciyi `client.json` içine doğrudan `secret_token` yazarak da provisyonlayabilirsiniz; master token ile bağlantı yine kabul edilir.
 
 ## 🔒 Kapatılan Güvenlik Açıkları
 - **K-1 — Sahte sunucu ile uzaktan kod çalıştırma (RCE):** Sunucu keşif beacon'ı artık HMAC-SHA256 ile imzalanır ve zaman damgası taşır. İstemci, token'ı bilmeyen sahte bir sunucuya (dolayısıyla `run_terminal` gibi root komutlarına) asla bağlanmaz. Subnet taraması da `/discover` nonce-challenge ile sunucu kimliğini kanıtlatır; `/blocked` sayfasını taklit ederek token çalma yolu kapatıldı.
