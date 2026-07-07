@@ -1,3 +1,35 @@
+# PolyOS Lab v1.7.0 - Güvenlik Sertleştirme Sürümü
+
+🛡️ **PolyOS Lab v1.7.0 — Kapsamlı Güvenlik ve Ağ Sağlamlaştırması**
+
+Bu sürüm, laboratuvar ortamındaki gerçek saldırı senaryolarına (öğrencinin sistemi manipüle etmesi, sahte sunucu kurması, kimliğe bürünmesi) karşı 8 kritik açığı kapatır ve ağ dayanıklılığını artırır.
+
+> ⚠️ **KIRICI DEĞİŞİKLİK — Tek seferlik kurulum gerekli!**
+> Koda gömülü sabit token (`polyos-secure-token`) tamamen kaldırıldı. Sunucu artık **ilk açılışta benzersiz bir token üretir**. Lab'in çalışmaya devam etmesi için bu token'ı istemcilere BİR KEZ dağıtmanız gerekir. Aksi halde istemciler (güvenlik gereği) sunucuya bağlanamaz.
+
+## 🚀 Göç (Migration) Adımları
+1. Sunucuyu bir kez başlatın; ekrana basılan `TOKEN` değerini kopyalayın (ayrıca `~/.config/polyos-lab/server.json` içine 0600 izinle kaydedilir).
+2. Her istemcide `/etc/polyos/client.json` dosyasını root olarak, `chmod 600` ile oluşturun:
+   ```json
+   {"server_url":"","secret_token":"<SUNUCUNUN_ÜRETTİĞİ_TOKEN>","share_technology":"vnc"}
+   ```
+   (`server_url` boş bırakılırsa istemci sunucuyu HMAC-imzalı beacon ile otomatik keşfeder.)
+3. İstemci servisini yeniden başlatın. Bağlanamıyorsa istemci logunda `[GÜVENLİK UYARISI] Varsayılan token kullanılıyor` satırını arayın.
+
+Alternatif: Sunucuyu ve istemcileri kendi belirlediğiniz token ile de yönetebilirsiniz — sunucuyu `-token <deger>` ile başlatıp aynı değeri `client.json`'a yazın.
+
+## 🔒 Kapatılan Güvenlik Açıkları
+- **K-1 — Sahte sunucu ile uzaktan kod çalıştırma (RCE):** Sunucu keşif beacon'ı artık HMAC-SHA256 ile imzalanır ve zaman damgası taşır. İstemci, token'ı bilmeyen sahte bir sunucuya (dolayısıyla `run_terminal` gibi root komutlarına) asla bağlanmaz. Subnet taraması da `/discover` nonce-challenge ile sunucu kimliğini kanıtlatır; `/blocked` sayfasını taklit ederek token çalma yolu kapatıldı.
+- **K-2 — Kimlik doğrulamasız VNC:** VNC sunucusu (`x11vnc`) artık `-allow` ile yalnızca öğretmen sunucusunun IP'sine ve localhost'a açılır. LAN'daki rastgele bir cihaz artık doğrudan 5900 portuna bağlanıp makineyi ele geçiremez. VNC proxy ucu yalnızca öğretmen paneline (localhost) sınırlandırıldı.
+- **K-3 — Token sızıntısı:** Token artık URL query yerine `Authorization: Bearer` başlığında taşınır (loglara/proxy'ye düşmez). `/share` sayfası ana token yerine yalnızca izleme yetkisi veren, her oturumda yenilenen ayrı bir `view-token` kullanır — öğrenciler ana sırrı hiçbir yüzeyde göremez.
+- **K-4 — MAC ile kimliğe bürünme:** İstemci kimliği artık MAC yerine, makineye özgü kalıcı bir UUID'dir (`/etc/polyos/client-id`, 0600). Başka bir öğrenci MAC taklidiyle başkasının bağlantısını düşüremez veya yerine sahte ekran besleyemez.
+- **K-5 — Yarı-açık bağlantı tespiti:** WebSocket'e ping/pong keepalive ve okuma/yazma zaman aşımları eklendi. Ağ kablosu çekildiğinde istemci ~60 saniye içinde "çevrimdışı" olur (eskiden saatlerce "çevrimiçi" görünüyordu).
+- **K-6 — Yayın kilitlenmesi (head-of-line blocking):** Her istemci için ayrı, tamponlu gönderim kuyruğu ve tek yazıcı goroutine eklendi. Tek bir yavaş/tıkalı istemci artık tüm ekran yayınını veya diğer istemcileri bloklamaz.
+- **K-7 — devices.json yarış koşulu:** Cihaz kayıtları artık bellekte mutex ile korunur ve diske atomik (geçici dosya + rename) yazılır. Eşzamanlı handshake'lerde cihaz listesi bozulması giderildi.
+- **Perf — Ekran akışı optimizasyonu:** Ekran kareleri artık base64 metin yerine ham binary WebSocket çerçevesi olarak gönderilir; %33 boyut şişmesi ve sunucudaki gereksiz kod-çözme maliyeti ortadan kalktı. (Eski base64 istemcilerle geriye dönük uyumluluk korundu.)
+
+---
+
 # PolyOS Lab v1.6.6 - Sürüm Açıklaması
 
 🛡️ **PolyOS Lab v1.6.6 — Katı (Strict) USB Engelleme Düzeltmesi**

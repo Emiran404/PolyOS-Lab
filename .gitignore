@@ -67,5 +67,10 @@ client/polyos-client
 # Internal CLI
 .antigravitycli/
 
-# Server Folder
-server/
+# Server binaries and runtime data (kaynak kod izlenir; yalnızca derleme/veri çıktıları hariç)
+server/server_bin
+server/polyos-server
+server/uploads/
+server/devices.json
+server/devices.json.tmp
+server/*.log
