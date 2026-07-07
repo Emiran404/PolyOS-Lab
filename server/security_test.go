@@ -146,7 +146,7 @@ func TestClientHandshakeAndBinaryScreen(t *testing.T) {
 	handshake := map[string]string{
 		"hostname": "test-pardus",
 		"mac":      "aa:bb:cc:dd:ee:ff",
-		"version":  "1.7.0",
+		"version":  "1.7.1",
 		"clientId": myID,
 	}
 	if err := c.WriteJSON(handshake); err != nil {

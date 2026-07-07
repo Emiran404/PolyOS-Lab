@@ -33,7 +33,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const clientVersion = "1.7.0"
+const clientVersion = "1.7.1"
 
 // WebSocket keepalive sabitleri (K-5). pongWait, sunucunun pingPeriod'undan büyük olmalı.
 const (

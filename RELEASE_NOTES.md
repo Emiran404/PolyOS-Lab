@@ -1,8 +1,8 @@
-# PolyOS Lab v1.7.0 - Güvenlik Sertleştirme Sürümü
+# PolyOS Lab v1.7.1 - Güvenlik Sertleştirme + Onaylı Kayıt Sürümü
 
-🛡️ **PolyOS Lab v1.7.0 — Kapsamlı Güvenlik ve Ağ Sağlamlaştırması**
+🛡️ **PolyOS Lab v1.7.1 — Kapsamlı Güvenlik, Ağ Sağlamlaştırması ve Otomatik İstemci Kaydı**
 
-Bu sürüm, laboratuvar ortamındaki gerçek saldırı senaryolarına (öğrencinin sistemi manipüle etmesi, sahte sunucu kurması, kimliğe bürünmesi) karşı 8 kritik açığı kapatır ve ağ dayanıklılığını artırır.
+Bu sürüm, laboratuvar ortamındaki gerçek saldırı senaryolarına (öğrencinin sistemi manipüle etmesi, sahte sunucu kurması, kimliğe bürünmesi) karşı 8 kritik açığı kapatır, ağ dayanıklılığını artırır ve istemcilerin token'ını elle dağıtma zorunluluğunu ortadan kaldıran **Onaylı Kayıt (enrollment)** akışını ekler.
 
 > ⚠️ **KIRICI DEĞİŞİKLİK — Koda gömülü sabit token kaldırıldı.**
 > Sunucu artık **ilk açılışta benzersiz token üretir**. İstemcilere token'ı elle dağıtmanıza gerek yok: **Onaylı Kayıt (enrollment)** akışıyla istemciler otomatik kaydolur, öğretmen panelden onaylar.
