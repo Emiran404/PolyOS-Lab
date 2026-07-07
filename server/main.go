@@ -285,51 +285,11 @@ func getServerConfigPath() string {
 	return filepath.Join(os.TempDir(), "polyos-lab", "server.json")
 }
 
-// resolveAuthToken token'ı flag > kayıtlı dosya > yeni üretim önceliğiyle çözer
-// ve gerekiyorsa 0600 izinle diske kaydeder. Üretilen token'ı ve istemci
-// yapılandırma şablonunu ekrana basar (K-3: sabit token'ın kaldırılması).
-func resolveAuthToken(flagToken string) string {
-	type serverConfig struct {
-		AuthToken string `json:"auth_token"`
-	}
-	path := getServerConfigPath()
-
-	if flagToken != "" {
-		_ = os.WriteFile(path, mustJSON(serverConfig{AuthToken: flagToken}), 0600)
-		return flagToken
-	}
-
-	if data, err := os.ReadFile(path); err == nil {
-		var cfg serverConfig
-		if json.Unmarshal(data, &cfg) == nil && cfg.AuthToken != "" {
-			return cfg.AuthToken
-		}
-	}
-
-	tok := randomToken()
-	if err := os.WriteFile(path, mustJSON(serverConfig{AuthToken: tok}), 0600); err != nil {
-		log.Printf("[UYARI] Token dosyaya kaydedilemedi (%s): %v\n", path, err)
-	}
-	fmt.Println("=====================================================================")
-	fmt.Println(" PolyOS Lab - Yeni güvenlik token'ı üretildi (bu makineye kaydedildi)")
-	fmt.Println(" Bu token'ı TÜM istemcilere BİR KEZ dağıtın: /etc/polyos/client.json")
-	fmt.Println("---------------------------------------------------------------------")
-	fmt.Printf("  TOKEN: %s\n", tok)
-	fmt.Println("  Örnek /etc/polyos/client.json (izin: chmod 600, sahip: root):")
-	fmt.Printf("  {\"server_url\":\"\",\"secret_token\":\"%s\",\"share_technology\":\"vnc\"}\n", tok)
-	fmt.Println("=====================================================================")
-	return tok
-}
-
-func mustJSON(v interface{}) []byte {
-	data, _ := json.MarshalIndent(v, "", "  ")
-	return data
-}
-
-// signBeacon keşif beacon'ı için HMAC-SHA256 imzası üretir. İstemci bu imzayı
-// kendi token'ıyla doğrulayarak sahte sunucuları eler (K-1: rogue-server RCE).
+// signBeacon keşif beacon'ı için HMAC-SHA256 imzası üretir. İstemci bunu enrollKey
+// ile doğrular; enrollKey'i bilmeyen sahte sunucu geçerli beacon üretemez (K-1).
+// Beacon enrollKey ile imzalanır çünkü henüz kaydolmamış istemcinin master token'ı yoktur.
 func signBeacon(payload string) string {
-	mac := hmac.New(sha256.New, []byte(authToken))
+	mac := hmac.New(sha256.New, []byte(enrollmentKey))
 	mac.Write([]byte(payload))
 	return hex.EncodeToString(mac.Sum(nil))
 }
@@ -372,9 +332,27 @@ func authorize(w http.ResponseWriter, r *http.Request, expected, label string) b
 	return false
 }
 
+// authorizeClient /ws için özel yetkilendirme: loopback (panel), master authToken
+// (elle provisyonlanmış eski istemciler) veya geçerli bir per-device kayıt token'ı kabul eder.
+func authorizeClient(w http.ResponseWriter, r *http.Request) bool {
+	if isLoopback(r) {
+		return true
+	}
+	tok := extractToken(r)
+	if tok != "" && hmac.Equal([]byte(tok), []byte(authToken)) {
+		return true
+	}
+	if _, ok := tokenToUUID(tok); ok {
+		return true // onaylı per-device token
+	}
+	log.Printf("[GÜVENLİK UYARISI] Geçersiz/kayıtsız token ile istemci bağlantısı reddedildi: IP=%s\n", r.RemoteAddr)
+	http.Error(w, "Unauthorized: enroll required", http.StatusUnauthorized)
+	return false
+}
+
 func handleWS(w http.ResponseWriter, r *http.Request) {
-	// Token doğrulaması (header öncelikli, loopback muaf)
-	if !authorize(w, r, authToken, "istemci") {
+	// Token doğrulaması: master token, per-device kayıt token'ı veya loopback
+	if !authorizeClient(w, r) {
 		return
 	}
 
@@ -1814,6 +1792,15 @@ func registerRoutes() *http.ServeMux {
 	mux.HandleFunc("/blocked", handleBlocked)
 	mux.HandleFunc("/discover", handleDiscover)
 	mux.HandleFunc("/ws", handleWS)
+	// Kayıt (enrollment) kanalı LAN'a açık ama enrollKey HMAC ile korunur, komut çalıştırmaz.
+	mux.HandleFunc("/ws/enroll", handleEnrollWS)
+	// Kayıt yönetimi yalnızca öğretmen panelinden (localhost).
+	mux.HandleFunc("/api/enroll/pending", localOnly(handleEnrollPending))
+	mux.HandleFunc("/api/enroll/list", localOnly(handleEnrollList))
+	mux.HandleFunc("/api/enroll/approve", localOnly(handleEnrollApprove))
+	mux.HandleFunc("/api/enroll/reject", localOnly(handleEnrollReject))
+	mux.HandleFunc("/api/enroll/revoke", localOnly(handleEnrollRevoke))
+	mux.HandleFunc("/api/enroll/setup-mode", localOnly(handleSetupMode))
 	mux.HandleFunc("/share", handleSharePage)
 	mux.HandleFunc("/ws/student-viewer", handleStudentViewerWS)
 	// Öğretmen paneline ait uçlar yalnızca sunucu makinesinden (localhost) erişilebilir.
@@ -1864,15 +1851,17 @@ func main() {
 	}
 
 	portFlag := flag.String("port", "8080", "Port to listen on")
-	tokenFlag := flag.String("token", "", "Authentication token for clients (boş bırakılırsa otomatik üretilir)")
+	tokenFlag := flag.String("token", "", "Master auth token (boş bırakılırsa otomatik üretilir)")
+	enrollFlag := flag.String("enroll-key", "", "Lab geneli kayıt anahtarı (boş bırakılırsa üretilir/gömülü kullanılır)")
 	flag.Parse()
 
-	// Token'ı çöz (flag > kayıtlı dosya > yeni üretim) ve oturum view-token'ını üret.
-	authToken = resolveAuthToken(*tokenFlag)
+	// authToken + enrollKey'i çöz (flag > server.json > üretim); oturum view-token'ını üret.
+	resolveKeys(*tokenFlag, *enrollFlag)
 	viewToken = randomToken()
 
-	// Cihaz kayıtlarını belleğe yükle (K-7)
+	// Cihaz ve kayıt (enrollment) kayıtlarını belleğe yükle (K-7)
 	initDevices()
+	loadEnrollments()
 
 	log.SetOutput(&wsLogWriter{})
 

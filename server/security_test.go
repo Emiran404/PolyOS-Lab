@@ -70,9 +70,10 @@ func TestEmptyTokenRejected(t *testing.T) {
 	}
 }
 
-// TestDiscoverHMAC K-1: /discover, token'ı ifşa etmeden nonce'u imzalamalı.
+// TestDiscoverHMAC K-1: /discover, enrollKey ile nonce'u imzalamalı (token ifşa etmeden).
 func TestDiscoverHMAC(t *testing.T) {
 	authToken = "beacon-secret-xyz"
+	enrollmentKey = "enroll-key-xyz"
 	viewToken = "view-abc"
 	initDevices()
 	srv := httptest.NewServer(registerRoutes())
@@ -87,15 +88,15 @@ func TestDiscoverHMAC(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	got := strings.TrimSpace(string(body))
 
-	mac := hmac.New(sha256.New, []byte(authToken))
+	mac := hmac.New(sha256.New, []byte(enrollmentKey))
 	mac.Write([]byte(nonce))
 	expected := hex.EncodeToString(mac.Sum(nil))
 
 	if got != expected {
 		t.Fatalf("/discover imzası yanlış: got=%s want=%s", got, expected)
 	}
-	if strings.Contains(got, authToken) {
-		t.Fatal("token /discover yanıtında ifşa edildi")
+	if strings.Contains(got, authToken) || strings.Contains(got, enrollmentKey) {
+		t.Fatal("sır /discover yanıtında ifşa edildi")
 	}
 }
 
@@ -145,7 +146,7 @@ func TestClientHandshakeAndBinaryScreen(t *testing.T) {
 	handshake := map[string]string{
 		"hostname": "test-pardus",
 		"mac":      "aa:bb:cc:dd:ee:ff",
-		"version":  "1.7.0",
+		"version":  "1.7.1",
 		"clientId": myID,
 	}
 	if err := c.WriteJSON(handshake); err != nil {
@@ -202,20 +203,180 @@ func TestClientHandshakeAndBinaryScreen(t *testing.T) {
 	}
 }
 
-// TestSignBeaconDeterministic beacon imzası aynı girdi için stabil olmalı.
+// TestSignBeaconDeterministic beacon imzası (enrollKey) aynı girdi için stabil olmalı.
 func TestSignBeaconDeterministic(t *testing.T) {
-	authToken = "kkk"
+	enrollmentKey = "kkk"
 	p := "192.168.1.1:8080:1700000000"
 	if signBeacon(p) != signBeacon(p) {
 		t.Fatal("signBeacon deterministik değil")
 	}
-	authToken = "farklı"
-	// Farklı anahtar farklı imza üretmeli
-	old := func() string { authToken = "kkk"; return signBeacon(p) }()
-	authToken = "farklı"
+	old := signBeacon(p)
+	enrollmentKey = "farklı"
 	if signBeacon(p) == old {
-		t.Fatal("farklı token aynı imzayı üretti")
+		t.Fatal("farklı enrollKey aynı imzayı üretti")
 	}
+}
+
+// enrollTestSetup ortak kurulum: temiz store'lar + httptest sunucusu.
+func enrollTestSetup(t *testing.T) *httptest.Server {
+	t.Helper()
+	authToken = "master-tok"
+	enrollmentKey = "lab-enroll-key"
+	viewToken = "vt"
+	initDevices()
+	enrollMutex.Lock()
+	enrollments = make(map[string]*Enrollment)
+	enrollMutex.Unlock()
+	pendingMutex.Lock()
+	pendingDevices = make(map[string]*PendingDevice)
+	pendingMutex.Unlock()
+	setupMode = false
+	return httptest.NewServer(registerRoutes())
+}
+
+func enrollDial(t *testing.T, srv *httptest.Server) *websocket.Conn {
+	t.Helper()
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws/enroll"
+	c, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatal("enroll WS bağlanılamadı:", err)
+	}
+	return c
+}
+
+// TestEnrollSetupModeAutoApprove kurulum modunda kayıt otomatik onaylanmalı ve token /ws'de geçerli olmalı.
+func TestEnrollSetupModeAutoApprove(t *testing.T) {
+	srv := enrollTestSetup(t)
+	defer srv.Close()
+	setupMode = true
+
+	c := enrollDial(t, srv)
+	defer c.Close()
+
+	uuid, nonce := "dev-auto", "n-auto"
+	c.WriteJSON(map[string]string{
+		"uuid": uuid, "hostname": "pc1", "mac": "aa", "nonce": nonce,
+		"hmac": enrollHMAC("enroll:" + uuid + ":" + nonce),
+	})
+
+	token := readEnrollToken(t, c, nonce)
+	if _, ok := tokenToUUID(token); !ok {
+		t.Fatal("üretilen token enrollments'ta geçerli değil")
+	}
+}
+
+// TestEnrollApprovalFlow onay gerektiren akış: pending listeye düşer, approve sonrası token gelir.
+func TestEnrollApprovalFlow(t *testing.T) {
+	srv := enrollTestSetup(t)
+	defer srv.Close()
+
+	c := enrollDial(t, srv)
+	defer c.Close()
+
+	uuid, nonce := "dev-manual", "n-man"
+	c.WriteJSON(map[string]string{
+		"uuid": uuid, "hostname": "pc2", "mac": "bb", "nonce": nonce,
+		"hmac": enrollHMAC("enroll:" + uuid + ":" + nonce),
+	})
+
+	// challenge'ı oku (server doğrulaması)
+	var ch map[string]string
+	c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if err := c.ReadJSON(&ch); err != nil || ch["action"] != "enroll_challenge" {
+		t.Fatalf("challenge alınamadı: %v (%v)", ch, err)
+	}
+
+	// pending listede görünmeli, sonra approve et
+	deadline := time.Now().Add(2 * time.Second)
+	approved := false
+	for time.Now().Before(deadline) {
+		resp, _ := http.Get(srv.URL + "/api/enroll/pending")
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if strings.Contains(string(body), uuid) {
+			ar, _ := http.Post(srv.URL+"/api/enroll/approve", "application/json",
+				strings.NewReader(`{"uuid":"`+uuid+`"}`))
+			ar.Body.Close()
+			approved = true
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !approved {
+		t.Fatal("cihaz pending listeye düşmedi")
+	}
+
+	// token gelmeli
+	var tokMsg map[string]string
+	c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if err := c.ReadJSON(&tokMsg); err != nil || tokMsg["action"] != "enroll_token" {
+		t.Fatalf("onay sonrası token gelmedi: %v (%v)", tokMsg, err)
+	}
+	if _, ok := tokenToUUID(tokMsg["token"]); !ok {
+		t.Fatal("onaylanan token geçersiz")
+	}
+}
+
+// TestEnrollBadKey yanlış enrollKey HMAC'i reddedilmeli.
+func TestEnrollBadKey(t *testing.T) {
+	srv := enrollTestSetup(t)
+	defer srv.Close()
+	c := enrollDial(t, srv)
+	defer c.Close()
+
+	c.WriteJSON(map[string]string{
+		"uuid": "x", "hostname": "h", "mac": "m", "nonce": "n",
+		"hmac": "yanlış-imza",
+	})
+	var msg map[string]string
+	c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if err := c.ReadJSON(&msg); err != nil || msg["action"] != "enroll_error" {
+		t.Fatalf("yanlış enrollKey reddedilmedi: %v (%v)", msg, err)
+	}
+}
+
+// TestRevoke iptal sonrası token /ws'de geçersiz olmalı.
+func TestRevoke(t *testing.T) {
+	srv := enrollTestSetup(t)
+	defer srv.Close()
+
+	token := createEnrollment("dev-rev", "h", "m")
+	if _, ok := tokenToUUID(token); !ok {
+		t.Fatal("kayıt oluşturulamadı")
+	}
+	r, _ := http.Post(srv.URL+"/api/enroll/revoke", "application/json",
+		strings.NewReader(`{"uuid":"dev-rev"}`))
+	r.Body.Close()
+	if _, ok := tokenToUUID(token); ok {
+		t.Fatal("revoke sonrası token hâlâ geçerli")
+	}
+}
+
+// readEnrollToken challenge + token mesajlarını okuyup token'ı doğrular.
+func readEnrollToken(t *testing.T, c *websocket.Conn, nonce string) string {
+	t.Helper()
+	var token string
+	c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	for i := 0; i < 3; i++ {
+		var msg map[string]string
+		if err := c.ReadJSON(&msg); err != nil {
+			t.Fatal("enroll mesajı okunamadı:", err)
+		}
+		switch msg["action"] {
+		case "enroll_challenge":
+			if !hmac.Equal([]byte(enrollHMAC("server:"+nonce)), []byte(msg["serverProof"])) {
+				t.Fatal("sunucu enrollKey kanıtı geçersiz")
+			}
+		case "enroll_token":
+			if !hmac.Equal([]byte(enrollHMAC("token:"+msg["token"])), []byte(msg["hmac"])) {
+				t.Fatal("token HMAC geçersiz")
+			}
+			token = msg["token"]
+			return token
+		}
+	}
+	t.Fatal("enroll_token alınamadı")
+	return ""
 }
 
 func TestMain(m *testing.M) {

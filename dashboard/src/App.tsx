@@ -33,6 +33,7 @@ import {
   HardDrive
 } from 'lucide-react';
 import './App.css';
+import EnrollmentPanel from './EnrollmentPanel';
 // @ts-ignore
 import RFB from '@novnc/novnc';
 
@@ -2812,7 +2813,7 @@ function App() {
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid rgba(0,0,0,0.03)', paddingBottom: '6px' }}>
                     <span style={{ color: 'var(--color-text-secondary)' }}>Sürüm (Version):</span>
-                    <span style={{ fontWeight: 600, color: '#3b82f6' }}>v1.6.6</span>
+                    <span style={{ fontWeight: 600, color: '#3b82f6' }}>v1.7.1</span>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid rgba(0,0,0,0.03)', paddingBottom: '6px' }}>
                     <span style={{ color: 'var(--color-text-secondary)' }}>Geliştirici (Developer):</span>
@@ -3307,6 +3308,8 @@ function App() {
       {/* Main Content */}
       <main className={`main-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
         <div className="dashboard-container">
+          {/* Onaylı kayıt (enrollment) paneli — kurulum modu bandı + bekleyen cihazlar */}
+          <EnrollmentPanel />
           {/* Overheating Critical Alerts */}
           {overheatingClients.map(client => (
             <div key={client.id} className="overheat-alert-banner" style={{
