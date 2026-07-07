@@ -2,7 +2,11 @@ package main
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -29,7 +33,17 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const clientVersion = "1.6.6"
+const clientVersion = "1.7.0"
+
+// WebSocket keepalive sabitleri (K-5). pongWait, sunucunun pingPeriod'undan büyük olmalı.
+const (
+	wsWriteWait = 10 * time.Second
+	wsPongWait  = 60 * time.Second
+)
+
+// clientID: bu makineye özgü, kalıcı kimlik (K-4). MAC yerine kullanılır; böylece
+// başka bir öğrenci MAC taklidiyle bu istemcinin yerine geçemez / bağlantısını düşüremez.
+var clientID = ""
 
 var (
 	captureInterval = 2000 * time.Millisecond
@@ -64,7 +78,97 @@ func safeWriteJSON(data interface{}) error {
 
 	wsWriteMutex.Lock()
 	defer wsWriteMutex.Unlock()
+	_ = conn.SetWriteDeadline(time.Now().Add(wsWriteWait)) // K-5: ölü sunucuya yazım sonsuza dek asılı kalmasın
 	return conn.WriteJSON(data)
+}
+
+// safeWriteBinary ham binary çerçeve gönderir (Perf: ekran kareleri artık base64
+// yerine binary WebSocket çerçevesi olarak gider, %33 boyut ve CPU tasarrufu).
+func safeWriteBinary(data []byte) error {
+	wsMutex.Lock()
+	conn := wsConn
+	wsMutex.Unlock()
+
+	if conn == nil {
+		return fmt.Errorf("websocket connection is nil")
+	}
+
+	wsWriteMutex.Lock()
+	defer wsWriteMutex.Unlock()
+	_ = conn.SetWriteDeadline(time.Now().Add(wsWriteWait))
+	return conn.WriteMessage(websocket.BinaryMessage, data)
+}
+
+// loadOrCreateClientID bu makineye özgü kalıcı kimliği okur ya da üretir (K-4).
+// Öncelik: /etc/polyos/client-id (root-only) > ~/.config/polyos-lab/client-id.
+func loadOrCreateClientID() string {
+	candidates := []string{"/etc/polyos/client-id"}
+	if home, err := os.UserHomeDir(); err == nil {
+		candidates = append(candidates, filepath.Join(home, ".config", "polyos-lab", "client-id"))
+	}
+
+	for _, p := range candidates {
+		if data, err := os.ReadFile(p); err == nil {
+			if id := strings.TrimSpace(string(data)); id != "" {
+				return id
+			}
+		}
+	}
+
+	// Yeni UUIDv4 üret
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return getMACAddress() // son çare: MAC
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	id := fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+
+	// Kalıcı olarak kaydet (0600, mümkün olan ilk konuma)
+	for _, p := range candidates {
+		_ = os.MkdirAll(filepath.Dir(p), 0700)
+		if err := os.WriteFile(p, []byte(id), 0600); err == nil {
+			break
+		}
+	}
+	return id
+}
+
+// verifyBeacon sunucu keşif beacon'ının HMAC imzasını istemci token'ıyla doğrular
+// ve zaman damgasının taze olduğunu kontrol eder (K-1: sahte sunucu koruması).
+// Doğrulanırsa (ip, port) döndürür; aksi halde ok=false.
+func verifyBeacon(message string) (ip, port string, ok bool) {
+	if !strings.HasPrefix(message, "POLYOS_SERVER:") {
+		return "", "", false
+	}
+	body := strings.TrimPrefix(message, "POLYOS_SERVER:")
+	parts := strings.Split(body, ":")
+	// Yeni format: <ip>:<port>:<ts>:<hmac> (4 parça)
+	if len(parts) != 4 {
+		return "", "", false
+	}
+	ip, port, ts, sig := parts[0], parts[1], parts[2], parts[3]
+
+	// Zaman damgası tazeliği (replay penceresi ±120sn)
+	if tsVal, err := strconv.ParseInt(ts, 10, 64); err == nil {
+		if diff := time.Now().Unix() - tsVal; diff > 120 || diff < -120 {
+			log.Println("[GÜVENLİK] Beacon zaman damgası eski/geçersiz, reddedildi.")
+			return "", "", false
+		}
+	} else {
+		return "", "", false
+	}
+
+	// HMAC doğrulama
+	payload := fmt.Sprintf("%s:%s:%s", ip, port, ts)
+	mac := hmac.New(sha256.New, []byte(secretToken))
+	mac.Write([]byte(payload))
+	expected := hex.EncodeToString(mac.Sum(nil))
+	if !hmac.Equal([]byte(expected), []byte(sig)) {
+		log.Println("[GÜVENLİK] Beacon HMAC imzası doğrulanamadı — SAHTE SUNUCU olabilir, reddedildi.")
+		return "", "", false
+	}
+	return ip, port, true
 }
 
 type clientLogWriter struct{}
@@ -117,6 +221,10 @@ type ClientConfig struct {
 }
 
 func getConfigPath() string {
+	// Test/geliştirme için POLYOS_CONFIG ile geçersiz kılınabilir.
+	if p := os.Getenv("POLYOS_CONFIG"); p != "" {
+		return p
+	}
 	return "/etc/polyos/client.json"
 }
 
@@ -167,14 +275,10 @@ func discoverServer() {
 			buf := make([]byte, 1024)
 			n, _, err := mConn.ReadFromUDP(buf)
 			if err == nil {
-				message := string(buf[:n])
-				if strings.HasPrefix(message, "POLYOS_SERVER:") {
-					parts := strings.Split(message, ":")
-					if len(parts) >= 3 {
-						serverURL = fmt.Sprintf("ws://%s:%s/ws", parts[1], parts[2])
-						log.Println("Sunucu Multicast (mDNS) ile otomatik keşfedildi:", serverURL)
-						return
-					}
+				if ip, port, ok := verifyBeacon(string(buf[:n])); ok {
+					serverURL = fmt.Sprintf("ws://%s:%s/ws", ip, port)
+					log.Println("Sunucu Multicast (mDNS, HMAC doğrulandı) ile keşfedildi:", serverURL)
+					return
 				}
 			}
 		}
@@ -198,14 +302,10 @@ func discoverServer() {
 	buf := make([]byte, 1024)
 	n, _, err := conn.ReadFromUDP(buf)
 	if err == nil {
-		message := string(buf[:n])
-		if strings.HasPrefix(message, "POLYOS_SERVER:") {
-			parts := strings.Split(message, ":")
-			if len(parts) >= 3 {
-				serverURL = fmt.Sprintf("ws://%s:%s/ws", parts[1], parts[2])
-				log.Println("Sunucu Broadcast ile otomatik keşfedildi:", serverURL)
-				return
-			}
+		if ip, port, ok := verifyBeacon(string(buf[:n])); ok {
+			serverURL = fmt.Sprintf("ws://%s:%s/ws", ip, port)
+			log.Println("Sunucu Broadcast (HMAC doğrulandı) ile keşfedildi:", serverURL)
+			return
 		}
 	}
 
@@ -282,21 +382,25 @@ func scanSubnet() string {
 			}
 			conn.Close()
 
-			// Port açık, PolyOS Lab sunucusu mu diye kontrol et
-			client := http.Client{
-				Timeout: 400 * time.Millisecond,
-			}
-			resp, err := client.Get(fmt.Sprintf("http://%s/blocked", address))
+			// Port açık. Sunucunun token'ı bildiğini nonce/HMAC ile KANITLAMASINI iste (K-1).
+			// Böylece /blocked sayfasını taklit eden sahte bir sunucuya bağlanıp token sızdırmayız.
+			nonceBytes := make([]byte, 16)
+			_, _ = rand.Read(nonceBytes)
+			nonce := hex.EncodeToString(nonceBytes)
+
+			client := http.Client{Timeout: 400 * time.Millisecond}
+			resp, err := client.Get(fmt.Sprintf("http://%s/discover?nonce=%s", address, nonce))
 			if err != nil {
 				return
 			}
 			defer resp.Body.Close()
 
 			if resp.StatusCode == http.StatusOK {
-				buf := make([]byte, 512)
-				n, _ := resp.Body.Read(buf)
-				content := string(buf[:n])
-				if strings.Contains(content, "Alanya MTAL") || strings.Contains(content, "Innovation Lab") {
+				sigData, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+				mac := hmac.New(sha256.New, []byte(secretToken))
+				mac.Write([]byte(nonce))
+				expected := hex.EncodeToString(mac.Sum(nil))
+				if hmac.Equal([]byte(strings.TrimSpace(string(sigData))), []byte(expected)) {
 					results <- targetIP
 				}
 			}
@@ -1180,11 +1284,17 @@ func startVNCServer() {
 	killProcessByName("x11vnc")
 	killProcessByName("x0vncserver")
 
-	// Try x11vnc first (recommended for raw display mirroring on existing X11 sessions)
-	// -forever: stay alive after client disconnects
-	// -shared: multiple clients allowed
-	// -nopw: bypass authentication since PolyOS ws token guarantees security at server boundaries
-	vncArgs := []string{"-forever", "-shared", "-nopw", "-bg", "-display", ":0"}
+	// K-2: VNC portu (5900) yalnızca öğretmen sunucusunun IP'sine ve localhost'a açılır.
+	// Böylece LAN'daki herhangi bir cihaz doğrudan 5900'e bağlanıp makineyi ele geçiremez.
+	// -allow: yalnızca bu IP'lerden gelen VNC bağlantılarını kabul et.
+	// -localhost + -allow birlikte: proxy sunucudan gelen bağlantıya izin verir.
+	serverIP := getServerIP()
+	allowList := "127.0.0.1"
+	if serverIP != "" && serverIP != "localhost" {
+		allowList = serverIP + ",127.0.0.1"
+	}
+	// -forever: istemci ayrılınca kapanma, -shared: çoklu bağlantı, -bg: arka plan
+	vncArgs := []string{"-forever", "-shared", "-nopw", "-bg", "-display", ":0", "-allow", allowList}
 
 	// Create run configuration using client wrappers
 	c := runGUICommand("x11vnc", vncArgs...)
@@ -1691,8 +1801,19 @@ func main() {
 
 	log.Println("PolyOS Lab İstemcisi başlatılıyor...")
 
+	// Kalıcı istemci kimliğini yükle/üret (K-4)
+	clientID = loadOrCreateClientID()
+	log.Printf("İstemci kimliği: %s\n", clientID)
+
 	// Konfigürasyonu yükle
 	loadConfig()
+
+	// Güvenlik uyarısı: token hâlâ varsayılansa bu istemci provisyonlanmamış demektir.
+	// Sunucu benzersiz token ürettiği için beacon HMAC doğrulaması başarısız olur ve
+	// istemci bağlanamaz. /etc/polyos/client.json'a doğru secret_token girilmelidir.
+	if secretToken == "polyos-secure-token" {
+		log.Println("[GÜVENLİK UYARISI] Varsayılan token kullanılıyor! /etc/polyos/client.json içine sunucunun ürettiği secret_token'ı girin, aksi halde bağlantı kurulamaz.")
+	}
 
 	// Duvar kağıdı kilit izleyicisini başlat
 	startWallpaperLockMonitor()
@@ -1729,10 +1850,12 @@ func main() {
 			discoverServer()
 		}
 
-		dialURL := fmt.Sprintf("%s?token=%s", serverURL, secretToken)
+		// Token artık URL'de değil, Authorization header'ında taşınır (K-3: log/proxy sızıntısı önleme)
+		authHeader := http.Header{}
+		authHeader.Set("Authorization", "Bearer "+secretToken)
 		log.Printf("Bağlanılıyor: %s (Cihaz: %s)...\n", serverURL, hostname)
 
-		c, _, err := websocket.DefaultDialer.Dial(dialURL, nil)
+		c, _, err := websocket.DefaultDialer.Dial(serverURL, authHeader)
 		if err != nil {
 			log.Println("Bağlantı başarısız, 5 saniye içinde tekrar deneniyor...", err)
 			time.Sleep(5 * time.Second)
@@ -1741,13 +1864,23 @@ func main() {
 			continue
 		}
 
+		// Keepalive: sunucu periyodik ping gönderir; okuma zaman aşımını her ping/mesajda uzat (K-5)
+		_ = c.SetReadDeadline(time.Now().Add(wsPongWait))
+		c.SetPingHandler(func(appData string) error {
+			_ = c.SetReadDeadline(time.Now().Add(wsPongWait))
+			// WriteControl diğer yazıcılarla eşzamanlı güvenlidir (gorilla)
+			return c.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(wsWriteWait))
+		})
+
 		// Sisteme bağlandığını bildiren ilk mesaj (Handshake)
 		handshake := map[string]string{
 			"hostname": hostname,
 			"mac":      getMACAddress(),
 			"version":  clientVersion,
+			"clientId": clientID, // K-4: kalıcı kimlik
 		}
 		wsWriteMutex.Lock()
+		_ = c.SetWriteDeadline(time.Now().Add(wsWriteWait))
 		err = c.WriteJSON(handshake)
 		wsWriteMutex.Unlock()
 		if err != nil {
@@ -1782,6 +1915,7 @@ func main() {
 					log.Println("Sunucu bağlantısı koptu (Okuma hatası):", err)
 					return
 				}
+				_ = c.SetReadDeadline(time.Now().Add(wsPongWait)) // K-5: mesaj geldikçe zaman aşımını tazele
 
 				var cmdData map[string]interface{}
 				if err := json.Unmarshal(message, &cmdData); err == nil {
@@ -1852,14 +1986,9 @@ func main() {
 						continue
 					}
 
-					base64Str := base64.StdEncoding.EncodeToString(imgBytes)
-					screenMsg := map[string]string{
-						"type": "screen",
-						"data": base64Str,
-					}
-
-					// WebSocket üzerinden sunucuya gönder
-					err := safeWriteJSON(screenMsg)
+					// Perf: ham JPEG binary frame olarak gönderilir (base64 şişmesi ve
+					// çift kodlama/kod-çözme maliyeti ortadan kalkar).
+					err := safeWriteBinary(imgBytes)
 					if err != nil {
 						log.Println("Ekran verisi gönderilemedi:", err)
 						return
