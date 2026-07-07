@@ -29,6 +29,7 @@ export default function EnrollmentPanel() {
   const [enrolled, setEnrolled] = useState<Enrolled[]>([]);
   const [showEnrolled, setShowEnrolled] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -53,13 +54,25 @@ export default function EnrollmentPanel() {
 
   const post = async (path: string, body: object, key: string) => {
     setBusy(key);
+    setErr(null);
     try {
-      await fetch(`${API}${path}`, {
+      const res = await fetch(`${API}${path}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
+      if (!res.ok) {
+        // 404 = büyük ihtimalle eski sunucu sürümü çalışıyor (enrollment uçları yok)
+        setErr(
+          res.status === 404
+            ? 'İşlem başarısız: çalışan PolyOS sunucusu bu özelliği desteklemiyor. Güncel (v1.7.1) sunucuyu çalıştırın.'
+            : `İşlem başarısız (HTTP ${res.status}).`
+        );
+        return;
+      }
       await refresh();
+    } catch {
+      setErr('Sunucuya ulaşılamadı. PolyOS sunucusunun çalıştığından emin olun (localhost:8080).');
     } finally {
       setBusy(null);
     }
@@ -89,6 +102,13 @@ export default function EnrollmentPanel() {
 
   return (
     <div style={{ marginBottom: 20 }}>
+      {/* Hata bildirimi (sessiz no-op yerine görünür uyarı) */}
+      {err && (
+        <div style={{ ...banner, background: '#fef2f2', border: '1px solid #fca5a5', color: '#991b1b', fontSize: 13 }}>
+          <span>⚠️ {err}</span>
+          <button onClick={() => setErr(null)} style={{ ...btn, background: '#ef4444' }}>Tamam</button>
+        </div>
+      )}
       {/* Kurulum modu bandı */}
       {setupMode ? (
         <div style={{ ...banner, background: 'linear-gradient(135deg,#fff7ed,#ffedd5)', border: '1px solid #fdba74' }}>
