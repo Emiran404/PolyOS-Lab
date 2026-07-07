@@ -22,11 +22,12 @@ func makeBeacon(token, ip, port string, ts int64) string {
 
 // TestVerifyBeacon K-1: sahte/imzasız/eski beacon'lar reddedilmeli.
 func TestVerifyBeacon(t *testing.T) {
-	secretToken = "dogru-sunucu-token"
+	// Beacon artık lab geneli enrollKey ile imzalanır (kaydolmamış istemci de doğrulayabilsin).
+	enrollmentKey = "dogru-sunucu-token"
 	now := time.Now().Unix()
 
 	t.Run("geçerli beacon kabul", func(t *testing.T) {
-		ip, port, ok := verifyBeacon(makeBeacon(secretToken, "192.168.1.10", "8080", now))
+		ip, port, ok := verifyBeacon(makeBeacon(enrollmentKey, "192.168.1.10", "8080", now))
 		if !ok || ip != "192.168.1.10" || port != "8080" {
 			t.Fatalf("geçerli beacon reddedildi: ip=%s port=%s ok=%v", ip, port, ok)
 		}
@@ -47,14 +48,14 @@ func TestVerifyBeacon(t *testing.T) {
 	})
 
 	t.Run("eski zaman damgası (replay) reddedilir", func(t *testing.T) {
-		stale := makeBeacon(secretToken, "192.168.1.10", "8080", now-3600)
+		stale := makeBeacon(enrollmentKey, "192.168.1.10", "8080", now-3600)
 		if _, _, ok := verifyBeacon(stale); ok {
 			t.Fatal("eski (replay) beacon kabul edildi")
 		}
 	})
 
 	t.Run("bozuk imza reddedilir", func(t *testing.T) {
-		b := makeBeacon(secretToken, "192.168.1.10", "8080", now) + "deadbeef"
+		b := makeBeacon(enrollmentKey, "192.168.1.10", "8080", now) + "deadbeef"
 		if _, _, ok := verifyBeacon(b); ok {
 			t.Fatal("bozuk imzalı beacon kabul edildi")
 		}
