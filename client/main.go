@@ -33,7 +33,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const clientVersion = "1.7.0"
+const clientVersion = "1.7.1"
 
 // WebSocket keepalive sabitleri (K-5). pongWait, sunucunun pingPeriod'undan büyük olmalı.
 const (
@@ -159,9 +159,9 @@ func verifyBeacon(message string) (ip, port string, ok bool) {
 		return "", "", false
 	}
 
-	// HMAC doğrulama
+	// HMAC doğrulama (beacon enrollKey ile imzalanır; kaydolmamış istemci de doğrulayabilir)
 	payload := fmt.Sprintf("%s:%s:%s", ip, port, ts)
-	mac := hmac.New(sha256.New, []byte(secretToken))
+	mac := hmac.New(sha256.New, []byte(enrollmentKey))
 	mac.Write([]byte(payload))
 	expected := hex.EncodeToString(mac.Sum(nil))
 	if !hmac.Equal([]byte(expected), []byte(sig)) {
@@ -397,7 +397,7 @@ func scanSubnet() string {
 
 			if resp.StatusCode == http.StatusOK {
 				sigData, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
-				mac := hmac.New(sha256.New, []byte(secretToken))
+				mac := hmac.New(sha256.New, []byte(enrollmentKey))
 				mac.Write([]byte(nonce))
 				expected := hex.EncodeToString(mac.Sum(nil))
 				if hmac.Equal([]byte(strings.TrimSpace(string(sigData))), []byte(expected)) {
@@ -1808,11 +1808,20 @@ func main() {
 	// Konfigürasyonu yükle
 	loadConfig()
 
-	// Güvenlik uyarısı: token hâlâ varsayılansa bu istemci provisyonlanmamış demektir.
-	// Sunucu benzersiz token ürettiği için beacon HMAC doğrulaması başarısız olur ve
-	// istemci bağlanamaz. /etc/polyos/client.json'a doğru secret_token girilmelidir.
-	if secretToken == "polyos-secure-token" {
-		log.Println("[GÜVENLİK UYARISI] Varsayılan token kullanılıyor! /etc/polyos/client.json içine sunucunun ürettiği secret_token'ı girin, aksi halde bağlantı kurulamaz.")
+	// Lab geneli kayıt anahtarını yükle (env > /etc/polyos/enroll.key > gömülü)
+	loadEnrollmentKey()
+
+	// Per-device token yoksa onaylı kayıt (enrollment) akışını çalıştır.
+	// Öğretmen panelden onaylayana (veya kurulum modu açıksa otomatik) kadar dener.
+	if !hasValidToken() {
+		log.Println("[KAYIT] Per-device token yok. Otomatik kayıt başlatılıyor (öğretmen onayı gerekebilir)...")
+		for !hasValidToken() {
+			if runEnrollment() {
+				break
+			}
+			log.Println("[KAYIT] 10 saniye sonra tekrar denenecek...")
+			time.Sleep(10 * time.Second)
+		}
 	}
 
 	// Duvar kağıdı kilit izleyicisini başlat
