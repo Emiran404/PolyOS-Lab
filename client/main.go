@@ -143,6 +143,17 @@ func verifyBeacon(message string) (ip, port string, ok bool) {
 	}
 	body := strings.TrimPrefix(message, "POLYOS_SERVER:")
 	parts := strings.Split(body, ":")
+	if len(parts) < 2 {
+		return "", "", false
+	}
+
+	// Kademeli düşüş: enrollKey sağlanmamışsa (provisyonsuz kurulum) beacon imzasız
+	// kabul edilir — 1.6.5 davranışı. Böylece istemci sunucuyu bulup görünür olur.
+	// enrollKey sağlanınca HMAC zorunlu olur ve sahte sunucu koruması (K-1) devreye girer.
+	if enrollmentKey == "" {
+		return parts[0], parts[1], true
+	}
+
 	// Yeni format: <ip>:<port>:<ts>:<hmac> (4 parça)
 	if len(parts) != 4 {
 		return "", "", false
@@ -396,6 +407,12 @@ func scanSubnet() string {
 			defer resp.Body.Close()
 
 			if resp.StatusCode == http.StatusOK {
+				// enrollKey yoksa (provisyonsuz) imza doğrulanamaz; /discover'a 200 dönen
+				// sunucuyu PolyOS kabul et (1.6.5 davranışı). enrollKey varsa HMAC zorunlu.
+				if enrollmentKey == "" {
+					results <- targetIP
+					return
+				}
 				sigData, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
 				mac := hmac.New(sha256.New, []byte(enrollmentKey))
 				mac.Write([]byte(nonce))
@@ -1811,16 +1828,21 @@ func main() {
 	// Lab geneli kayıt anahtarını yükle (env > /etc/polyos/enroll.key > gömülü)
 	loadEnrollmentKey()
 
-	// Per-device token yoksa onaylı kayıt (enrollment) akışını çalıştır.
-	// Öğretmen panelden onaylayana (veya kurulum modu açıksa otomatik) kadar dener.
+	// Onaylı kayıt YALNIZCA enrollKey sağlanmışsa çalışır (güvenli mod).
+	// enrollKey yoksa (provisyonsuz kurulum) kayıt atlanır ve istemci eski usul
+	// token'ıyla doğrudan bağlanır — böylece 1.6.5 gibi görünür olur, kilitlenmez (B-1).
 	if !hasValidToken() {
-		log.Println("[KAYIT] Per-device token yok. Otomatik kayıt başlatılıyor (öğretmen onayı gerekebilir)...")
-		for !hasValidToken() {
-			if runEnrollment() {
-				break
+		if enrollmentKey != "" {
+			log.Println("[KAYIT] Per-device token yok. Otomatik kayıt başlatılıyor (öğretmen onayı gerekebilir)...")
+			for !hasValidToken() {
+				if runEnrollment() {
+					break
+				}
+				log.Println("[KAYIT] 10 saniye sonra tekrar denenecek...")
+				time.Sleep(10 * time.Second)
 			}
-			log.Println("[KAYIT] 10 saniye sonra tekrar denenecek...")
-			time.Sleep(10 * time.Second)
+		} else {
+			log.Println("[UYARI] enrollKey tanımlı değil; onaylı kayıt atlanıyor. Eski usul token ile bağlanılacak (güvenlik düşük). Güvenli mod için /etc/polyos/enroll.key sağlayın.")
 		}
 	}
 
