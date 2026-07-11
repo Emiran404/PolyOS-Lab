@@ -62,6 +62,28 @@ func TestVerifyBeacon(t *testing.T) {
 	})
 }
 
+// TestVerifyBeaconLenient: enrollKey sağlanmamışsa (provisyonsuz kurulum) beacon
+// imzasız kabul edilir (1.6.5 uyumluluğu). enrollKey varken HMAC zorunludur.
+func TestVerifyBeaconLenient(t *testing.T) {
+	saved := enrollmentKey
+	defer func() { enrollmentKey = saved }()
+
+	enrollmentKey = "" // provisyonsuz
+	ip, port, ok := verifyBeacon("POLYOS_SERVER:192.168.1.10:8080:9999:sahteimza")
+	if !ok || ip != "192.168.1.10" || port != "8080" {
+		t.Fatalf("provisyonsuz modda beacon kabul edilmeliydi: ip=%s port=%s ok=%v", ip, port, ok)
+	}
+	// 1.6.5 formatı (imzasız) da kabul edilmeli
+	if _, _, ok := verifyBeacon("POLYOS_SERVER:10.0.0.5:8080"); !ok {
+		t.Fatal("provisyonsuz modda eski format beacon kabul edilmeliydi")
+	}
+	// enrollKey sağlanınca sahte imza reddedilmeli
+	enrollmentKey = "gercek-anahtar"
+	if _, _, ok := verifyBeacon("POLYOS_SERVER:192.168.1.10:8080:9999:sahteimza"); ok {
+		t.Fatal("enrollKey varken sahte imza kabul edildi — K-1 açık")
+	}
+}
+
 // TestLoadOrCreateClientID K-4: kimlik üretilmeli, kalıcı olmalı, 0600 izinli.
 func TestLoadOrCreateClientID(t *testing.T) {
 	dir := t.TempDir()
