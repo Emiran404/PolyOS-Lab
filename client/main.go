@@ -1316,21 +1316,28 @@ func startVNCServer() {
 	// Create run configuration using client wrappers
 	c := runGUICommand("x11vnc", vncArgs...)
 	err := c.Start()
-	if err == nil {
+	
+	// Wait a bit to see if it crashes immediately
+	time.Sleep(500 * time.Millisecond)
+	if err == nil && c.ProcessState == nil {
+		// x11vnc is still running
 		vncServerCmd = c
 		log.Println("[VNC] x11vnc sunucusu başarıyla arka planda başlatıldı.")
 		return
 	}
 
 	// Try TigerVNC x0vncserver fallback
+	log.Println("[VNC] x11vnc başlatılamadı veya hemen kapandı, TigerVNC x0vncserver deneniyor...")
 	tigerArgs := []string{"-display", ":0", "-SecurityTypes", "None"}
 	c2 := runGUICommand("x0vncserver", tigerArgs...)
 	err2 := c2.Start()
-	if err2 == nil {
+	time.Sleep(500 * time.Millisecond)
+	if err2 == nil && c2.ProcessState == nil {
 		vncServerCmd = c2
 		log.Println("[VNC] TigerVNC x0vncserver başarıyla arka planda başlatıldı.")
 		return
 	}
+
 
 	log.Printf("[VNC ERROR] VNC sunucusu başlatılamadı. x11vnc veya x0vncserver kurulu olmalı: %v / %v\n", err, err2)
 }
@@ -2273,41 +2280,23 @@ func flushDNSCache() {
 }
 
 func getLocalWallpaperPath(filename string) string {
-	_ = os.MkdirAll("/etc/polyos", 0755)
+	dir := filepath.Join(os.TempDir(), "polyos-wallpaper")
+	_ = os.MkdirAll(dir, 0777)
+	_ = os.Chmod(dir, 0777)
 	
 	// Eski kilitli duvar kağıtlarını temizle
-	if files, err := os.ReadDir("/etc/polyos"); err == nil {
+	if files, err := os.ReadDir(dir); err == nil {
 		for _, f := range files {
 			if !f.IsDir() && strings.HasPrefix(f.Name(), "locked-wallpaper") {
-				_ = os.Remove(filepath.Join("/etc/polyos", f.Name()))
+				_ = os.Remove(filepath.Join(dir, f.Name()))
 			}
 		}
 	}
-
-	testFile := "/etc/polyos/test_write"
-	if err := os.WriteFile(testFile, []byte("test"), 0644); err == nil {
-		_ = os.Remove(testFile)
-		return filepath.Join("/etc/polyos", filename)
-	}
-
-	home, err := os.UserHomeDir()
-	if err == nil {
-		dir := filepath.Join(home, ".config", "polyos-lab")
-		_ = os.MkdirAll(dir, 0755)
-		
-		if files, err := os.ReadDir(dir); err == nil {
-			for _, f := range files {
-				if !f.IsDir() && strings.HasPrefix(f.Name(), "locked-wallpaper") {
-					_ = os.Remove(filepath.Join(dir, f.Name()))
-				}
-			}
-		}
-		
-		return filepath.Join(dir, filename)
-	}
-
-	return filepath.Join(os.TempDir(), filename)
+	
+	finalPath := filepath.Join(dir, filename)
+	return finalPath
 }
+
 
 func setWallpaperLinux(path string) {
 	if _, err := os.Stat(path); os.IsNotExist(err) {
@@ -2515,6 +2504,7 @@ func handleWallpaperLockCmd(locked bool, relativeURL string) {
 
 	_, err = io.Copy(out, resp.Body)
 	out.Close() // Hemen kapat ve disk kilidini kaldır!
+	_ = os.Chmod(localPath, 0644)
 	if err != nil {
 		log.Println("Duvar kağıdı kaydedilemedi:", err)
 		return

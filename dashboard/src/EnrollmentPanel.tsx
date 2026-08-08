@@ -6,7 +6,9 @@ import { useState, useEffect, useCallback } from 'react';
 // - Onay bekleyen cihazları listeler (Onayla / Reddet).
 // - Kayıtlı cihazları gösterir ve kaydı silme (revoke) sağlar.
 
-const API = 'http://localhost:8080';
+const isDev = process.env.NODE_ENV === "development";
+const HOST = isDev ? "${HOST}" : window.location.host;
+const API = `http://${HOST}`;
 
 interface Pending {
   uuid: string;
@@ -72,7 +74,7 @@ export default function EnrollmentPanel() {
       }
       await refresh();
     } catch {
-      setErr('Sunucuya ulaşılamadı. PolyOS sunucusunun çalıştığından emin olun (localhost:8080).');
+      setErr('Sunucuya ulaşılamadı. PolyOS sunucusunun çalıştığından emin olun (${HOST}).');
     } finally {
       setBusy(null);
     }

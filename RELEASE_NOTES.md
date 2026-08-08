@@ -1,3 +1,16 @@
+# PolyOS Lab v1.7.5 - Remote VNC & Wallpaper Fixes
+
+🛡️ **PolyOS Lab v1.7.5 — Uzaktan Erişim ve İstemci Stabilite İyileştirmeleri**
+
+Bu sürümde, öğretmen panelinin uzak cihazlardan erişimi sırasında yaşanan VNC proxy ve dosya aktarımı sorunları giderilmiştir. Ayrıca istemci üzerindeki VNC çökme ve duvar kağıdı kilidi dosya izin hataları çözülmüştür.
+
+## 🛠️ Düzeltmeler & İyileştirmeler
+- **Uzaktan VNC Bağlantısı:** Öğretmen panelinin (dashboard) WebSocket ve API adreslerinde bulunan sabit (hardcoded) `localhost:8080` tanımlamaları dinamik `window.location.host` ile değiştirildi. Artık sunucuya LAN üzerinden erişen cihazlar VNC'yi ve diğer API'leri sorunsuz kullanabilir.
+- **Kilitli Duvar Kağıdı:** İstemcinin indirdiği duvar kağıdı, GNOME ve kısıtlı kullanıcıların okuyabilmesi için root dizinlerinden çıkarılıp `/tmp/polyos-wallpaper` dizinine alınarak herkese okuma izni (`chmod 0644`) verildi. Duvar kağıdı kilit işleminin tüm bilgisayarlarda başarıyla uygulanması sağlandı.
+- **VNC Hata Toleransı:** İstemcide varsayılan `x11vnc` sunucusu anında çöktüğünde (ör. Wayland ortamında), artık hata yakalanarak TigerVNC (`x0vncserver`) yedeği otomatik olarak devreye giriyor.
+
+---
+
 # PolyOS Lab v1.7.1 - Güvenlik Sertleştirme + Onaylı Kayıt Sürümü
 
 🛡️ **PolyOS Lab v1.7.1 — Kapsamlı Güvenlik, Ağ Sağlamlaştırması ve Otomatik İstemci Kaydı**

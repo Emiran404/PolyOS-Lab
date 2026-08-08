@@ -35,7 +35,13 @@ import {
 import './App.css';
 import EnrollmentPanel from './EnrollmentPanel';
 // @ts-ignore
-import RFB from '@novnc/novnc';
+import RFB from "@novnc/novnc";
+
+const isDev = process.env.NODE_ENV === "development";
+const HOST = isDev ? "localhost:8080" : window.location.host;
+const API_BASE = `http://${HOST}`;
+const WS_BASE = `ws://${HOST}`;
+
 
 interface Client {
   id: string;
@@ -287,7 +293,7 @@ function App() {
   useEffect(() => {
     const fetchTelemetry = async () => {
       try {
-        const response = await fetch('http://localhost:8080/api/telemetry');
+        const response = await fetch(`${API_BASE}/api/telemetry');
         if (response.ok) {
           const data = await response.json();
           setTelemetryData(data || {});
@@ -309,7 +315,7 @@ function App() {
     let reconnectTimeout: any = null;
 
     const connectTerminal = () => {
-      ws = new WebSocket('ws://localhost:8080/ws/terminal?token=polyos-secure-token');
+      ws = new WebSocket(`${WS_BASE}/ws/terminal?token=polyos-secure-token');
       
       ws.onmessage = (event) => {
         try {
@@ -344,7 +350,7 @@ function App() {
     let reconnectTimeout: any = null;
 
     const connectLogs = () => {
-      ws = new WebSocket('ws://localhost:8080/ws/logs?token=polyos-secure-token');
+      ws = new WebSocket(`${WS_BASE}/ws/logs?token=polyos-secure-token');
       
       ws.onmessage = (event) => {
         const rawLog = event.data;
@@ -729,7 +735,7 @@ function App() {
   const sendInputEvent = async (event: string, extraData: any = {}) => {
     if (!controlClient) return;
     try {
-      await fetch('http://localhost:8080/api/input', {
+      await fetch(`${API_BASE}/api/input', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -747,7 +753,7 @@ function App() {
 
   const startRemoteControl = (client: Client) => {
     setControlClient(client);
-    fetch('http://localhost:8080/api/input', {
+    fetch(`${API_BASE}/api/input', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ clientId: client.id, event: 'start_control' })
@@ -759,7 +765,7 @@ function App() {
     const cid = controlClient.id;
     setControlClient(null);
     setClipboardText('');
-    fetch('http://localhost:8080/api/input', {
+    fetch(`${API_BASE}/api/input', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ clientId: cid, event: 'stop_control' })
@@ -900,7 +906,7 @@ function App() {
     formData.append('target', target);
 
     try {
-      const response = await fetch('http://localhost:8080/api/upload', {
+      const response = await fetch(`${API_BASE}/api/upload', {
         method: 'POST',
         body: formData,
       });
@@ -934,7 +940,7 @@ function App() {
     formData.append('target', target);
 
     try {
-      const response = await fetch('http://localhost:8080/api/upload', {
+      const response = await fetch(`${API_BASE}/api/upload', {
         method: 'POST',
         body: formData,
       });
@@ -953,7 +959,7 @@ function App() {
 
   const fetchWallpaperState = async () => {
     try {
-      const response = await fetch('http://localhost:8080/api/wallpaper');
+      const response = await fetch(`${API_BASE}/api/wallpaper');
       const data = await response.json();
       setWallpaperLocked(data.locked);
       setWallpaperPath(data.wallpaper);
@@ -964,7 +970,7 @@ function App() {
 
   const handleWallpaperToggle = async (locked: boolean) => {
     try {
-      const response = await fetch('http://localhost:8080/api/wallpaper/toggle', {
+      const response = await fetch(`${API_BASE}/api/wallpaper/toggle', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ locked }),
@@ -988,7 +994,7 @@ function App() {
     
     setIsUploadingWallpaper(true);
     try {
-      const response = await fetch('http://localhost:8080/api/wallpaper/upload', {
+      const response = await fetch(`${API_BASE}/api/wallpaper/upload', {
         method: 'POST',
         body: formData,
       });
@@ -1012,7 +1018,7 @@ function App() {
   useEffect(() => {
     const fetchClients = async () => {
       try {
-        const response = await fetch('http://localhost:8080/api/clients');
+        const response = await fetch(`${API_BASE}/api/clients');
         const data = await response.json();
         setClients(data || []);
       } catch (error) {
@@ -1034,7 +1040,7 @@ function App() {
   useEffect(() => {
     const fetchDevices = async () => {
       try {
-        const response = await fetch('http://localhost:8080/api/devices');
+        const response = await fetch(`${API_BASE}/api/devices');
         const data = await response.json();
         setDevices(data || []);
       } catch (error) {
@@ -1059,7 +1065,7 @@ function App() {
       
       setScreenShareStream(stream);
       
-      const ws = new WebSocket('ws://localhost:8080/ws/teacher?token=polyos-secure-token');
+      const ws = new WebSocket(`${WS_BASE}/ws/teacher?token=polyos-secure-token');
       setTeacherWs(ws);
       
       ws.onopen = () => {
@@ -1149,7 +1155,7 @@ function App() {
 
   const triggerWake = async (mac: string) => {
     try {
-      await fetch('http://localhost:8080/api/wake', {
+      await fetch(`${API_BASE}/api/wake', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1163,7 +1169,7 @@ function App() {
 
   const deleteDevice = async (mac: string) => {
     try {
-      await fetch('http://localhost:8080/api/devices/delete', {
+      await fetch(`${API_BASE}/api/devices/delete', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1183,7 +1189,7 @@ function App() {
       return;
     }
     try {
-      const response = await fetch('http://localhost:8080/api/command', {
+      const response = await fetch(`${API_BASE}/api/command', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1210,7 +1216,7 @@ function App() {
 
     for (const client of activeTerminalClients) {
       try {
-        await fetch('http://localhost:8080/api/terminal/run', {
+        await fetch(`${API_BASE}/api/terminal/run', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1915,7 +1921,7 @@ function App() {
                         }}
                       >
                         <img 
-                          src={`http://localhost:8080/api/screen?clientId=${encodeURIComponent(client.id)}&tick=${refreshTicker}`}
+                          src={`${API_BASE}/api/screen?clientId=${encodeURIComponent(client.id)}&tick=${refreshTicker}`}
                           alt={client.hostname}
                           style={{ width: '100%', height: '100%', objectFit: 'contain' }}
                           onError={(e) => {
@@ -2393,7 +2399,7 @@ function App() {
                       ) : (
                         <>
                           <img 
-                            src={`http://localhost:8080/api/screen?clientId=${encodeURIComponent(client.id)}&tick=${refreshTicker}`}
+                            src={`${API_BASE}/api/screen?clientId=${encodeURIComponent(client.id)}&tick=${refreshTicker}`}
                             alt={`${client.hostname} ekranı`}
                             style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
                             onError={(e) => {
@@ -2602,7 +2608,7 @@ function App() {
                     <div style={{ marginTop: '16px', padding: '12px', borderRadius: '8px', border: '1px solid var(--color-border)', backgroundColor: 'rgba(0,0,0,0.02)' }}>
                       <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-secondary)', display: 'block', marginBottom: '8px' }}>Aktif Kilitli Duvar Kağıdı Önizlemesi:</span>
                       <img 
-                        src={`http://localhost:8080${wallpaperPath}`} 
+                        src={`${API_BASE}${wallpaperPath}`} 
                         alt="Kilitli Duvar Kağıdı" 
                         style={{ width: '100%', maxHeight: '200px', objectFit: 'contain', borderRadius: '8px', border: '1px solid var(--color-border)', backgroundColor: '#000' }}
                       />
@@ -2765,7 +2771,7 @@ function App() {
                     <div style={{ marginTop: '8px' }}>
                       <span style={{ fontSize: '12px', color: 'var(--color-text-muted)', display: 'block', marginBottom: '4px' }}>Aktif Kilitli Resim Önizlemesi:</span>
                       <img 
-                        src={`http://localhost:8080${wallpaperPath}`} 
+                        src={`${API_BASE}${wallpaperPath}`} 
                         alt="Kilitli Duvar Kağıdı" 
                         style={{ width: '120px', height: '75px', objectFit: 'cover', borderRadius: '6px', border: '1px solid var(--color-border)' }}
                       />
@@ -3473,7 +3479,7 @@ function App() {
               />
             ) : (
               <img 
-                src={`http://localhost:8080/api/screen?clientId=${encodeURIComponent(controlClient.id)}&tick=${rcTicker}`}
+                src={`${API_BASE}/api/screen?clientId=${encodeURIComponent(controlClient.id)}&tick=${rcTicker}`}
                 alt="Remote Screen"
                 onMouseDown={handleMouseClick}
                 onContextMenu={(e) => { e.preventDefault(); handleMouseClick(e); }}
