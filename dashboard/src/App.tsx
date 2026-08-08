@@ -37,7 +37,7 @@ import EnrollmentPanel from './EnrollmentPanel';
 // @ts-ignore
 import RFB from "@novnc/novnc";
 
-const isDev = process.env.NODE_ENV === "development";
+const isDev = import.meta.env.DEV;
 const HOST = isDev ? "localhost:8080" : window.location.host;
 const API_BASE = `http://${HOST}`;
 const WS_BASE = `ws://${HOST}`;
@@ -293,7 +293,7 @@ function App() {
   useEffect(() => {
     const fetchTelemetry = async () => {
       try {
-        const response = await fetch(`${API_BASE}/api/telemetry');
+        const response = await fetch(`${API_BASE}/api/telemetry`);
         if (response.ok) {
           const data = await response.json();
           setTelemetryData(data || {});
@@ -315,7 +315,7 @@ function App() {
     let reconnectTimeout: any = null;
 
     const connectTerminal = () => {
-      ws = new WebSocket(`${WS_BASE}/ws/terminal?token=polyos-secure-token');
+      ws = new WebSocket(`${WS_BASE}/ws/terminal?token=polyos-secure-token`);
       
       ws.onmessage = (event) => {
         try {
@@ -350,7 +350,7 @@ function App() {
     let reconnectTimeout: any = null;
 
     const connectLogs = () => {
-      ws = new WebSocket(`${WS_BASE}/ws/logs?token=polyos-secure-token');
+      ws = new WebSocket(`${WS_BASE}/ws/logs?token=polyos-secure-token`);
       
       ws.onmessage = (event) => {
         const rawLog = event.data;
@@ -735,7 +735,7 @@ function App() {
   const sendInputEvent = async (event: string, extraData: any = {}) => {
     if (!controlClient) return;
     try {
-      await fetch(`${API_BASE}/api/input', {
+      await fetch(`${API_BASE}/api/input`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -753,7 +753,7 @@ function App() {
 
   const startRemoteControl = (client: Client) => {
     setControlClient(client);
-    fetch(`${API_BASE}/api/input', {
+    fetch(`${API_BASE}/api/input`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ clientId: client.id, event: 'start_control' })
@@ -765,7 +765,7 @@ function App() {
     const cid = controlClient.id;
     setControlClient(null);
     setClipboardText('');
-    fetch(`${API_BASE}/api/input', {
+    fetch(`${API_BASE}/api/input`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ clientId: cid, event: 'stop_control' })
@@ -906,7 +906,7 @@ function App() {
     formData.append('target', target);
 
     try {
-      const response = await fetch(`${API_BASE}/api/upload', {
+      const response = await fetch(`${API_BASE}/api/upload`, {
         method: 'POST',
         body: formData,
       });
@@ -940,7 +940,7 @@ function App() {
     formData.append('target', target);
 
     try {
-      const response = await fetch(`${API_BASE}/api/upload', {
+      const response = await fetch(`${API_BASE}/api/upload`, {
         method: 'POST',
         body: formData,
       });
@@ -959,7 +959,7 @@ function App() {
 
   const fetchWallpaperState = async () => {
     try {
-      const response = await fetch(`${API_BASE}/api/wallpaper');
+      const response = await fetch(`${API_BASE}/api/wallpaper`);
       const data = await response.json();
       setWallpaperLocked(data.locked);
       setWallpaperPath(data.wallpaper);
@@ -970,7 +970,7 @@ function App() {
 
   const handleWallpaperToggle = async (locked: boolean) => {
     try {
-      const response = await fetch(`${API_BASE}/api/wallpaper/toggle', {
+      const response = await fetch(`${API_BASE}/api/wallpaper/toggle`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ locked }),
@@ -994,7 +994,7 @@ function App() {
     
     setIsUploadingWallpaper(true);
     try {
-      const response = await fetch(`${API_BASE}/api/wallpaper/upload', {
+      const response = await fetch(`${API_BASE}/api/wallpaper/upload`, {
         method: 'POST',
         body: formData,
       });
@@ -1018,7 +1018,7 @@ function App() {
   useEffect(() => {
     const fetchClients = async () => {
       try {
-        const response = await fetch(`${API_BASE}/api/clients');
+        const response = await fetch(`${API_BASE}/api/clients`);
         const data = await response.json();
         setClients(data || []);
       } catch (error) {
@@ -1040,7 +1040,7 @@ function App() {
   useEffect(() => {
     const fetchDevices = async () => {
       try {
-        const response = await fetch(`${API_BASE}/api/devices');
+        const response = await fetch(`${API_BASE}/api/devices`);
         const data = await response.json();
         setDevices(data || []);
       } catch (error) {
@@ -1065,7 +1065,7 @@ function App() {
       
       setScreenShareStream(stream);
       
-      const ws = new WebSocket(`${WS_BASE}/ws/teacher?token=polyos-secure-token');
+      const ws = new WebSocket(`${WS_BASE}/ws/teacher?token=polyos-secure-token`);
       setTeacherWs(ws);
       
       ws.onopen = () => {
@@ -1155,7 +1155,7 @@ function App() {
 
   const triggerWake = async (mac: string) => {
     try {
-      await fetch(`${API_BASE}/api/wake', {
+      await fetch(`${API_BASE}/api/wake`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1169,7 +1169,7 @@ function App() {
 
   const deleteDevice = async (mac: string) => {
     try {
-      await fetch(`${API_BASE}/api/devices/delete', {
+      await fetch(`${API_BASE}/api/devices/delete`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1189,7 +1189,7 @@ function App() {
       return;
     }
     try {
-      const response = await fetch(`${API_BASE}/api/command', {
+      const response = await fetch(`${API_BASE}/api/command`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1216,7 +1216,7 @@ function App() {
 
     for (const client of activeTerminalClients) {
       try {
-        await fetch(`${API_BASE}/api/terminal/run', {
+        await fetch(`${API_BASE}/api/terminal/run`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

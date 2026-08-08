@@ -6,7 +6,7 @@ import { useState, useEffect, useCallback } from 'react';
 // - Onay bekleyen cihazları listeler (Onayla / Reddet).
 // - Kayıtlı cihazları gösterir ve kaydı silme (revoke) sağlar.
 
-const isDev = process.env.NODE_ENV === "development";
+const isDev = import.meta.env.DEV;
 const HOST = isDev ? "${HOST}" : window.location.host;
 const API = `http://${HOST}`;
 
