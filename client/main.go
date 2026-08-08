@@ -1291,7 +1291,14 @@ func startVNCServer() {
 	defer vncServerMutex.Unlock()
 
 	if vncServerCmd != nil {
-		return // Zaten açık
+		// Sürecin hayatta olup olmadığını kontrol et
+		if err := vncServerCmd.Process.Signal(syscall.Signal(0)); err != nil {
+			vncServerCmd = nil
+			killProcessByName("x11vnc")
+			killProcessByName("x0vncserver")
+		} else {
+			return // Zaten açık ve yaşıyor
+		}
 	}
 
 	// Yüklü değilse arka planda otomatik kur
@@ -1784,6 +1791,9 @@ func handleInputEvent(event string, data map[string]interface{}) {
 	case "start_control":
 		log.Println("Remote control session started: reducing capture interval to 100ms")
 		setCaptureInterval(100 * time.Millisecond)
+		if shareTechnology == "vnc" {
+			go startVNCServer()
+		}
 	case "stop_control":
 		log.Println("Remote control session ended: resetting capture interval to 2s")
 		setCaptureInterval(2000 * time.Millisecond)
